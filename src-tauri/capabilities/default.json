@@ -22,6 +22,8 @@
     "allow-bookos-language",
     "allow-clear-catalog-cache",
     "allow-open-external-url",
+    "allow-get-channel",
+    "allow-set-channel",
     "core:default",
     "core:webview:default",
     "core:webview:allow-create-webview-window",

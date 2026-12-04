@@ -136,6 +136,16 @@ button{font-family:inherit}
 .trust-chip{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;vertical-align:middle}
 .trust-chip.official{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
 .trust-chip.community{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue)}
+.trust-chip.beta,.chip.beta{background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--orange)}
+.trust-chip.dev,.chip.dev{background:color-mix(in srgb,var(--purple) 14%,transparent);color:var(--purple)}
+/* Selector de canal: tres opciones excluyentes, a la vista, en vez de un menú. */
+.seg{display:inline-flex;flex-shrink:0;background:var(--sbg);border-radius:10px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--tx);font:inherit;font-size:13px;font-weight:600;padding:6px 12px;border-radius:8px;cursor:pointer;transition:background .12s var(--ease)}
+.seg button[aria-checked="true"]{background:var(--blue);color:var(--on-accent)}
+.seg button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.canal-aviso{color:var(--orange)!important}
+/* Pie de tarjeta: mismo sangrado que .section-header, pegado a la tarjeta de arriba. */
+.settings-note{font-size:12px;color:var(--tx2);line-height:1.4;margin:-8px 20px 16px}
 .priv-ok{color:var(--green)!important;font-weight:500}
 .priv-warn{color:var(--orange)!important;font-weight:500}
 .app-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}

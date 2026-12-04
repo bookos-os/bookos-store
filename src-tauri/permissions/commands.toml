@@ -87,3 +87,13 @@ commands.allow = ["clear_catalog_cache"]
 identifier = "allow-open-external-url"
 description = "Allow open_external_url command"
 commands.allow = ["open_external_url"]
+
+[[permission]]
+identifier = "allow-get-channel"
+description = "Allow get_channel command"
+commands.allow = ["get_channel"]
+
+[[permission]]
+identifier = "allow-set-channel"
+description = "Allow set_channel command"
+commands.allow = ["set_channel"]

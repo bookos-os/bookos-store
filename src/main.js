@@ -14,6 +14,7 @@ let lightboxIdx = -1;         // open screenshot index, -1 closed
 let scrollLista = 0;          // para volver de una ficha al punto donde se estaba
 let op = null;                // { text, pct (null = indeterminada), cancellable }
 let fallo = null;             // { pkg, stage, file, msg, retry } — último error de operación
+let canal = 'stable';         // stable | beta | dev — lo guarda el backend, se lee al arrancar
 
 // ───── i18n ─────
 // El idioma y el tema se eligen en Ajustes de BookOS, no por ventana.
@@ -65,6 +66,10 @@ function trustedAssetUrl(u) {
 }
 
 const isCommunity = a => (a?.trust || 'official').toLowerCase() === 'community';
+// Solo se marca lo que no es estable: la chip es una advertencia, no decoración.
+const CANALES = ['stable', 'beta', 'dev'];
+const esPrevia = a => a?.channel === 'beta' || a?.channel === 'dev';
+const canalChip = ch => `<span class="trust-chip ${ch}">${escapeHtml(i18n('channel.' + ch))}</span>`;
 const trustBadge = a => `<span class="trust-chip ${isCommunity(a) ? 'community' : 'official'}">${escapeHtml(i18n(isCommunity(a) ? 'trust.community' : 'trust.official'))}</span>`;
 
 async function getIcon(name, iconUrl) {
@@ -164,6 +169,17 @@ async function loadApps() {
   carga = 'lista';
   if (ruta.startsWith('cat:') && !apps.some(a => 'cat:' + a.category === ruta)) ruta = 'discover';
   render();
+}
+
+async function cambiarCanal(nuevo) {
+  if (nuevo === canal) return;
+  try { await invoke('set_channel', { channel: nuevo }); }
+  catch (e) { toast(i18n('err', { m: errMsg(e) })); return; }
+  canal = nuevo;
+  render();
+  toast(i18n('channelSet', { c: i18n('channel.' + nuevo) }));
+  // El catálogo en caché trae todos los canales: basta con volver a resolverlo.
+  await loadApps();
 }
 
 async function refrescar() {
@@ -285,7 +301,7 @@ const filaHtml = (a, sub) => `
   <div class="row nav" role="button" tabindex="0" data-abrir="${escapeHtml(a.pkg)}">
     ${iconHtml(a)}
     <div class="row-text">
-      <div class="row-title">${escapeHtml(getLabel(a))}${isCommunity(a) ? ` <span class="trust-chip community">${escapeHtml(i18n('trust.community'))}</span>` : ''}</div>
+      <div class="row-title">${escapeHtml(getLabel(a))}${isCommunity(a) ? ` <span class="trust-chip community">${escapeHtml(i18n('trust.community'))}</span>` : ''}${esPrevia(a) ? ' ' + canalChip(a.channel) : ''}</div>
       <div class="row-sub">${escapeHtml(sub ?? getDesc(a))}</div>
     </div>
     ${botonAccion(a, 'small')}
@@ -304,7 +320,7 @@ function paginaDescubrir() {
   return cabecera(i18n('nav.discover')) + `
     <div class="hero" role="button" tabindex="0" data-abrir="${escapeHtml(d.pkg)}">
       <div class="hero-text">
-        <div class="eyebrow">${i18n(d.has_update ? 'hero.update' : 'hero.latest')}${d.available ? ' · ' + escapeHtml(d.available) : ''}</div>
+        <div class="eyebrow">${i18n(d.has_update ? 'hero.update' : 'hero.latest')}${d.available ? ' · ' + escapeHtml(d.available) : ''}${esPrevia(d) ? ' · ' + escapeHtml(i18n('channel.' + d.channel)) : ''}</div>
         <div class="hero-title">${escapeHtml(getLabel(d))}</div>
         <div class="hero-desc">${escapeHtml(getDesc(d))}</div>
         ${accionDe(d) ? botonAccion(d) : ''}
@@ -347,13 +363,25 @@ function paginaActualizaciones() {
   if (!list.length) return cabecera(i18n('nav.updates')) + operacionHtml() + estado('check', i18n('empty.updates'), i18n('empty.updatesMsg'));
   return cabecera(i18n('nav.updates'), `<button class="btn primary op-lock" data-act="update-all">${i18n('updateAll')}</button>`)
     + operacionHtml()
-    + listaHtml(list, a => `${verCorta(a.installed)} → ${a.available}`);
+    + listaHtml(list, a => `${verCorta(a.installed)} → ${a.available}${esPrevia(a) ? ' · ' + i18n('channel.' + a.channel) : ''}`);
 }
 
 // Aquí solo vive lo que es de la tienda. Idioma y tema son de todo el
 // sistema: su único dueño es Ajustes de BookOS, y esta página lleva hasta allí.
 const paginaAjustes = () => `
   <div class="page-header"><h2 class="page-title">${i18n('nav.settings')}</h2></div>
+  <div class="detail-card">
+    <div class="row">
+      <div class="row-text">
+        <div class="row-title">${i18n('settings.channel')}</div>
+        <div class="row-sub${canal === 'stable' ? '' : ' canal-aviso'}">${i18n('settings.channelSub.' + canal)}</div>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="${escapeHtml(i18n('settings.channel'))}">${CANALES.map(c =>
+        `<button role="radio" aria-checked="${c === canal}" data-act="canal" data-canal="${c}">${i18n('channel.' + c)}</button>`).join('')}
+      </div>
+    </div>
+  </div>
+  <div class="settings-note">${i18n('settings.channelNote')}</div>
   <div class="detail-card">
     <div class="row">
       <div class="row-text">
@@ -448,11 +476,15 @@ function fichaHtml(a) {
       ${iconHtml(a, 'xl')}
       <div class="app-head-text">
         <h2 class="app-name">${escapeHtml(getLabel(a))}</h2>
-        <div class="app-line">${trustBadge(a)}${[a.category, a.author].filter(Boolean).map(escapeHtml).join(' · ')}</div>
+        <div class="app-line">${trustBadge(a)}${esPrevia(a) ? canalChip(a.channel) : ''}${[a.category, a.author].filter(Boolean).map(escapeHtml).join(' · ')}</div>
         <div class="app-actions">${acciones}</div>
       </div>
     </div>
     ${operacionHtml()}
+    ${esPrevia(a) && (!a.installed || a.has_update) ? `
+    <div class="detail-card fallo">
+      <div class="row">${ico('warn', 22)}<div class="row-text"><div class="row-sub">${escapeHtml(i18n('detail.channelWarn', { c: i18n('channel.' + a.channel) }))}</div></div></div>
+    </div>` : ''}
     ${fallo && fallo.pkg === a.pkg ? `
     <div class="detail-card fallo">
       <div class="row">
@@ -478,6 +510,7 @@ function fichaHtml(a) {
       ${datoHtml(i18n('detail.origin'), escapeHtml(i18n(isCommunity(a) ? 'detail.originCommunity' : 'detail.originOfficial')))}
       ${datoHtml(i18n('detail.installedVer'), a.manual ? i18n('detail.installedManual') : a.installed ? escapeHtml(verCorta(a.installed)) : '')}
       ${datoHtml(i18n('detail.latestVer'), escapeHtml(a.available || '—'))}
+      ${a.channel ? datoHtml(i18n('detail.channel'), escapeHtml(i18n('channel.' + a.channel))) : ''}
       ${datoHtml(i18n('detail.released'), escapeHtml(a.released || ''))}
       ${datoHtml(i18n('detail.installedAt'), a.installed_at ? escapeHtml(new Date(a.installed_at * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) : '')}
       ${datoHtml(i18n('detail.license'), escapeHtml(a.license || ''))}
@@ -494,7 +527,7 @@ function fichaHtml(a) {
       <div class="row rel">
         <div class="rel-head">
           <span class="row-title">${escapeHtml(r.version)}</span>
-          ${r.channel && r.channel !== 'stable' ? `<span class="chip">${escapeHtml(r.channel)}</span>` : ''}
+          ${CANALES.includes(r.channel) && r.channel !== 'stable' ? `<span class="chip ${r.channel}">${escapeHtml(i18n('channel.' + r.channel))}</span>` : ''}
           <span class="rel-date">${escapeHtml(r.released || '')}</span>
         </div>
         <div class="rel-notes">${n ? formatMd(n) : i18n('detail.noNotes')}</div>
@@ -811,6 +844,7 @@ function accion(act, el) {
       el.setAttribute('aria-checked', on);
       break;
     }
+    case 'canal':      cambiarCanal(el.dataset.canal); break;
     case 'ajustes-sistema': invoke('launch_app', { pkg: 'bookos-settings' }).catch(e => toast(i18n('err', { m: errMsg(e) }))); break;
     case 'shot':       openLightbox(+el.dataset.i); break;
     case 'web':        invoke('open_release_page').catch(e => toast(i18n('err', { m: errMsg(e) }))); break;
@@ -883,6 +917,7 @@ function wire() {
 
 (async function init(){
   BookosI18n.setLang(await invoke('bookos_language').catch(() => 'es'));
+  canal = await invoke('get_channel').catch(() => 'stable');
   await applyTheme();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   wire();

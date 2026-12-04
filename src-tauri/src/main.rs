@@ -565,7 +565,11 @@ fn clear_catalog_cache() -> bool {
 #[tauri::command]
 fn list_apps() -> Result<serde_json::Value, String> {
     let pm = detect_pm();
-    let apps = fetch_catalog_cached()?;
+    // El canal se resuelve antes que nada: todo lo de abajo (hash, fecha del
+    // fichero, «hay actualización») tiene que mirar el paquete del canal elegido.
+    let canal = leer_canal();
+    let mut apps = fetch_catalog_cached()?;
+    let visibles: Vec<bool> = apps.iter_mut().map(|a| aplicar_canal(a, canal)).collect();
     // Una sola consulta al gestor de paquetes para todo el catálogo. Antes se
     // lanzaba un proceso por app, en serie, y la rejilla no se pintaba hasta
     // que terminaban los ~30 fork+exec.
@@ -594,9 +598,12 @@ fn list_apps() -> Result<serde_json::Value, String> {
         hilos.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
     });
 
-    let enriched: Vec<serde_json::Value> = apps.into_iter().map(|mut a| {
+    let enriched: Vec<serde_json::Value> = apps.into_iter().zip(visibles).filter_map(|(mut a, visible)| {
         let pkg = a["pkg"].as_str().unwrap_or("").to_string();
         let installed = lookup_installed(&installed_map, &pkg);
+        // Una app solo beta no sale en estable, salvo que ya esté instalada:
+        // si no, desaparecería de «Instaladas» al volver a estable.
+        if !visible && installed.is_none() { return None; }
         // Mismo número de versión pero otro paquete en el servidor. El registro
         // solo vale si su versión es la instalada ahora: si se actualizó por
         // fuera de la tienda, el hash anotado ya no describe nada.
@@ -607,7 +614,15 @@ fn list_apps() -> Result<serde_json::Value, String> {
         // el catálogo no debe dejar pasar un paquete de otro tamaño.
         let instalada_en = anotado.as_ref().and_then(|r| r["installed_at"].as_u64())
             .or_else(|| rpm_tiempos.get(&pkg).copied());
-        a["changed"] = serde_json::json!(match (&anotado, publicado) {
+        // Mismo paquete con otro contenido solo tiene sentido con la misma
+        // versión. Con otra, el hash siempre difiere: tras volver de beta a
+        // estable, la beta instalada (más nueva) pasaba por «cambiada» y se
+        // ofrecía «actualizar» a la estable, que es una versión anterior.
+        let misma_version = match (installed.as_deref(), a["available"].as_str()) {
+            (Some(i), Some(v)) => i.split('-').next() == Some(v),
+            _ => false,
+        };
+        a["changed"] = serde_json::json!(misma_version && match (&anotado, publicado) {
             (Some(r), Some((hash, size))) =>
                 hash.is_some_and(|h| r["sha256"].as_str() != Some(h.as_str()))
                     || size.is_some_and(|t| r["size"].as_u64() != Some(t)),
@@ -615,7 +630,7 @@ fn list_apps() -> Result<serde_json::Value, String> {
         });
         a["installed_at"] = serde_json::json!(instalada_en);
         a["installed"] = serde_json::json!(installed);
-        a
+        Some(a)
     }).collect();
     Ok(serde_json::json!(enriched))
 }
@@ -902,6 +917,104 @@ fn anotar_instalado(pkg: &str, version: &str, sha256: &str, size: u64) {
     if let Err(e) = std::fs::write(&path, serde_json::Value::Object(reg).to_string()) {
         eprintln!("[bookos-store] no se pudo escribir {}: {}", path.display(), e);
     }
+}
+
+/// Canal de actualizaciones que el usuario elige en Ajustes de la tienda.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Canal { Stable, Beta, Dev }
+
+impl Canal {
+    fn desde(s: &str) -> Option<Canal> {
+        match s.trim() {
+            "stable" => Some(Canal::Stable),
+            "beta" => Some(Canal::Beta),
+            "dev" => Some(Canal::Dev),
+            _ => None,
+        }
+    }
+    fn nombre(self) -> &'static str {
+        match self { Canal::Stable => "stable", Canal::Beta => "beta", Canal::Dev => "dev" }
+    }
+    /// Cada canal recibe también lo de los más estables: una estable nueva
+    /// por encima de la última beta le llega igual a quien está en beta.
+    fn incluye(self) -> &'static [&'static str] {
+        match self {
+            Canal::Stable => &["stable"],
+            Canal::Beta => &["stable", "beta"],
+            Canal::Dev => &["stable", "beta", "dev"],
+        }
+    }
+}
+
+fn canal_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|d| d.join("bookos-store").join("canal"))
+}
+
+fn leer_canal() -> Canal {
+    canal_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| Canal::desde(&s))
+        .unwrap_or(Canal::Stable)
+}
+
+#[tauri::command]
+fn get_channel() -> &'static str {
+    leer_canal().nombre()
+}
+
+#[tauri::command]
+fn set_channel(channel: String) -> Result<(), String> {
+    let canal = Canal::desde(&channel).ok_or_else(|| format!("canal no válido: {channel}"))?;
+    let path = canal_path().ok_or("no hay directorio de configuración")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, canal.nombre()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Misma regla que `cmpVer` del frontend: trozos numéricos separados por . - +.
+fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {
+    let trozos = |s: &str| s.split(['.', '-', '+']).map(|t| t.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (pa, pb) = (trozos(a), trozos(b));
+    (0..pa.len().max(pb.len()))
+        .map(|i| pa.get(i).unwrap_or(&0).cmp(pb.get(i).unwrap_or(&0)))
+        .find(|o| o.is_ne())
+        .unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// Pone en el nivel superior de la app la versión más alta de los canales que
+/// incluye `canal` (el servidor deja ahí siempre la estable). Devuelve false si
+/// la app tiene versiones publicadas pero ninguna en esos canales: es una app
+/// solo beta o dev, y a quien está en estable no se le enseña.
+fn aplicar_canal(a: &mut serde_json::Value, canal: Canal) -> bool {
+    // Se saca para poder escribir en `a` mientras se lee; vuelve al final.
+    let canales = a["channels"].take();
+    // Servidor anterior a los canales: lo de arriba ya es la estable.
+    let Some(chs) = canales.as_object() else {
+        a["channel"] = serde_json::json!("stable");
+        return true;
+    };
+    let publicada = chs.values().any(|r| r.is_object());
+    let mejor = canal.incluye().iter()
+        .filter_map(|n| chs.get(*n).filter(|r| r.is_object()).map(|r| (*n, r)))
+        .max_by(|(_, x), (_, y)| cmp_version(x["version"].as_str().unwrap_or(""), y["version"].as_str().unwrap_or("")));
+    let visible = match mejor {
+        Some((nombre, r)) => {
+            for k in ["released", "notes", "notes_en", "assets"] {
+                a[k] = r[k].clone();
+            }
+            a["available"] = r["version"].clone();
+            a["tag_name"] = r["version"].clone();
+            a["channel"] = serde_json::json!(nombre);
+            true
+        }
+        None => {
+            a["channel"] = serde_json::Value::Null;
+            !publicada
+        }
+    };
+    a["channels"] = canales;
+    visible
 }
 
 /// Install a package by NAME from configured repos (no file download).
@@ -1311,6 +1424,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bookos_palette_css,
             list_apps,
+            get_channel,
+            set_channel,
             clear_catalog_cache,
             is_installed,
             pm_info,
@@ -1365,6 +1480,70 @@ fn bookos_palette_css() -> String {
 mod tests {
     use super::*;
 
+    fn app_con_canales() -> serde_json::Value {
+        let rel = |v: &str, f: &str| serde_json::json!({
+            "version": v, "released": "2026-12-01", "notes": "", "notes_en": "",
+            "assets": [{ "name": f, "browser_download_url": format!("https://bookos.es/store-files/x/{f}") }],
+        });
+        serde_json::json!({
+            "pkg": "x", "available": "1.0.0", "assets": [],
+            "channels": { "stable": rel("1.0.0", "x-1.0.0.rpm"), "beta": rel("1.1.0", "x-1.1.0.rpm"), "dev": null },
+        })
+    }
+
+    #[test]
+    fn canal_elige_la_version_mas_alta_de_los_que_incluye() {
+        let mut a = app_con_canales();
+        assert!(aplicar_canal(&mut a, Canal::Stable));
+        assert_eq!(a["available"], "1.0.0");
+        assert_eq!(a["channel"], "stable");
+
+        let mut a = app_con_canales();
+        assert!(aplicar_canal(&mut a, Canal::Beta));
+        assert_eq!(a["available"], "1.1.0");
+        assert_eq!(a["channel"], "beta");
+        assert_eq!(a["assets"][0]["name"], "x-1.1.0.rpm");
+        assert!(a["channels"].is_object(), "channels vuelve a su sitio");
+
+        // dev no tiene nada: gana la beta, que dev también incluye.
+        let mut a = app_con_canales();
+        assert!(aplicar_canal(&mut a, Canal::Dev));
+        assert_eq!(a["available"], "1.1.0");
+
+        // Una estable posterior a la beta le llega también a quien está en beta.
+        let mut a = app_con_canales();
+        a["channels"]["stable"]["version"] = "1.2.0".into();
+        aplicar_canal(&mut a, Canal::Beta);
+        assert_eq!(a["channel"], "stable");
+    }
+
+    #[test]
+    fn canal_oculta_apps_solo_beta_en_estable() {
+        let mut a = app_con_canales();
+        a["channels"]["stable"] = serde_json::Value::Null;
+        assert!(!aplicar_canal(&mut a, Canal::Stable));
+        assert!(aplicar_canal(&mut a, Canal::Beta));
+
+        // Sin versiones en ningún canal se sigue enseñando, como antes.
+        let mut vacia = serde_json::json!({ "pkg": "y", "channels": { "stable": null, "beta": null, "dev": null } });
+        assert!(aplicar_canal(&mut vacia, Canal::Stable));
+
+        // Servidor viejo, sin `channels`: se queda como está.
+        let mut vieja = serde_json::json!({ "pkg": "z", "available": "2.0" });
+        assert!(aplicar_canal(&mut vieja, Canal::Dev));
+        assert_eq!(vieja["available"], "2.0");
+    }
+
+    #[test]
+    fn compara_versiones_como_el_frontend() {
+        use std::cmp::Ordering::*;
+        assert_eq!(cmp_version("1.10.0", "1.9.9"), Greater);
+        assert_eq!(cmp_version("1.2", "1.2.0"), Equal);
+        assert_eq!(cmp_version("1.2.0", "1.2.0-1"), Less);
+        assert_eq!(Canal::desde(" beta\n"), Some(Canal::Beta));
+        assert_eq!(Canal::desde("nightly"), None);
+    }
+
     #[test]
     fn test_valid_pkg_name() {
         assert!(valid_pkg_name("bookos-store"));
@@ -1379,6 +1558,7 @@ mod tests {
     #[test]
     fn test_trusted_store_file_url() {
         assert!(trusted_store_file_url_with("https://bookos.es/store-files/a.deb", None, false).is_ok());
+        assert!(trusted_store_file_url_with("https://bookos.es/store-files/x/beta/x-1.1.0.rpm", None, false).is_ok());
         assert!(trusted_store_file_url_with("http://bookos.es/store-files/a.deb", None, false).is_err());
         assert!(trusted_store_file_url_with("https://evil.com/a.deb", None, false).is_err());
         assert!(trusted_store_file_url_with("https://bookos.es@evil.com/a.deb", None, false).is_err());
