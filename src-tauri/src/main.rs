@@ -1073,12 +1073,32 @@ async fn verify_password(password: String) -> bool {
     child.wait().map(|s| s.success()).unwrap_or(false)
 }
 
-/// Read app icon from hicolor theme and return as base64 PNG. Tries multiple
-/// sizes and falls back to scalable SVG. Returns empty string if not found.
+/// Usa el tema del escritorio para que una app conserve su icono al instalarla.
 #[tauri::command]
 fn get_icon(name: String) -> String {
     if !valid_pkg_name(&name) || name.contains("..") {
         return String::new();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+
+        let archivo = gtk::IconTheme::default()
+            .and_then(|tema| tema.lookup_icon(&name, 128, gtk::IconLookupFlags::empty()))
+            .and_then(|icono| icono.filename());
+        if let Some(archivo) = archivo {
+            let formato = match archivo.extension().and_then(|ext| ext.to_str()) {
+                Some("png") => Some("image/png"),
+                Some("svg") => Some("image/svg+xml"),
+                _ => None,
+            };
+            if let (Some(formato), Ok(bytes)) = (formato, std::fs::read(archivo)) {
+                return format!(
+                    "data:{formato};base64,{}",
+                    general_purpose::STANDARD.encode(bytes)
+                );
+            }
+        }
     }
     let sizes = ["256x256", "512x512", "128x128", "96x96", "64x64", "48x48"];
     for sz in sizes {
@@ -1450,7 +1470,7 @@ fn main() {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Bookos Store")
                 .inner_size(1180.0, 760.0)
-                .min_inner_size(900.0, 560.0)
+                .min_inner_size(400.0, 420.0)
                 .decorations(false)
                 .transparent(true)
                 .resizable(true)

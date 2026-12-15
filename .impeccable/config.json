@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "src/index.html"
+        ],
+        "createdAt": "2026-12-14T00:25:18.657Z",
+        "reason": "Codex: los dos avisos corresponden al brillo de carga del catálogo y a la barra de progreso indeterminado. Son indicadores temporales sin texto desplazable y se detienen con movimiento reducido."
+      }
+    ]
+  }
+}

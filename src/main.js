@@ -1,3 +1,5 @@
+import { resolverContraste } from './contraste.js';
+
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const tauriWin = () => window.__TAURI__.window.getCurrentWindow();
 const $ = (s, r=document) => r.querySelector(s);
@@ -11,6 +13,8 @@ let busqueda = '';
 let pmInfo = { pm: 'pacman', exts: ['.pkg.tar.zst'] };
 let currentApp = null;        // app object when in detail view, else null
 let lightboxIdx = -1;         // open screenshot index, -1 closed
+let origenCaptura;
+let origenFicha;
 let scrollLista = 0;          // para volver de una ficha al punto donde se estaba
 let op = null;                // { text, pct (null = indeterminada), cancellable }
 let fallo = null;             // { pkg, stage, file, msg, retry } — último error de operación
@@ -88,13 +92,13 @@ async function getIcon(name, iconUrl) {
 
 function iconHtml(app, cls='') {
   const data = iconCache.get(app.icon || app.pkg);
-  return `<div class="app-ico ${cls}">${data
+  return `<span class="app-ico ${cls}" aria-hidden="true">${data
     ? `<img src="${data}" alt="" draggable="false">`
-    : `<span>${escapeHtml((getLabel(app) || '?')[0].toUpperCase())}</span>`}</div>`;
+    : `<span>${escapeHtml((getLabel(app) || '?')[0].toUpperCase())}</span>`}</span>`;
 }
 
 // ───── ICONOS ─────
-// Sistema B: Heroicons 2.1.5 outline (BookOS-HIG/heroicons/24/outline), trazo 2.
+// Sistema B: Heroicons 2.1.5 outline de BookOS-HIG, trazo 2. Licencia en heroicons.LICENSE.
 const TRAZOS = {
   download: 'M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3',
   refresh:  'M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99',
@@ -118,12 +122,36 @@ const RELLENOS = {
   down:    'M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25Zm-.53 14.03a.75.75 0 0 0 1.06 0l3-3a.75.75 0 1 0-1.06-1.06l-1.72 1.72V8.25a.75.75 0 0 0-1.5 0v5.69l-1.72-1.72a.75.75 0 0 0-1.06 1.06l3 3Z',
   cog:     'M11.078 2.25c-.917 0-1.699.663-1.85 1.567L9.05 4.889c-.02.12-.115.26-.297.348a7.493 7.493 0 0 0-.986.57c-.166.115-.334.126-.45.083L6.3 5.508a1.875 1.875 0 0 0-2.282.819l-.922 1.597a1.875 1.875 0 0 0 .432 2.385l.84.692c.095.078.17.229.154.43a7.598 7.598 0 0 0 0 1.139c.015.2-.059.352-.153.43l-.841.692a1.875 1.875 0 0 0-.432 2.385l.922 1.597a1.875 1.875 0 0 0 2.282.818l1.019-.382c.115-.043.283-.031.45.082.312.214.641.405.985.57.182.088.277.228.297.35l.178 1.071c.151.904.933 1.567 1.85 1.567h1.844c.916 0 1.699-.663 1.85-1.567l.178-1.072c.02-.12.114-.26.297-.349.344-.165.673-.356.985-.57.167-.114.335-.125.45-.082l1.02.382a1.875 1.875 0 0 0 2.28-.819l.923-1.597a1.875 1.875 0 0 0-.432-2.385l-.84-.692c-.095-.078-.17-.229-.154-.43a7.614 7.614 0 0 0 0-1.139c-.016-.2.059-.352.153-.43l.84-.692c.708-.582.891-1.59.433-2.385l-.922-1.597a1.875 1.875 0 0 0-2.282-.818l-1.02.382c-.114.043-.282.031-.449-.083a7.49 7.49 0 0 0-.985-.57c-.183-.087-.277-.227-.297-.348l-.179-1.072a1.875 1.875 0 0 0-1.85-1.567h-1.843ZM12 15.75a3.75 3.75 0 1 0 0-7.5 3.75 3.75 0 0 0 0 7.5Z',
   refresh: 'M4.755 10.059a7.5 7.5 0 0 1 12.548-3.364l1.903 1.903h-3.183a.75.75 0 1 0 0 1.5h4.992a.75.75 0 0 0 .75-.75V4.356a.75.75 0 0 0-1.5 0v3.18l-1.9-1.9A9 9 0 0 0 3.306 9.67a.75.75 0 1 0 1.45.388Zm15.408 3.352a.75.75 0 0 0-.919.53 7.5 7.5 0 0 1-12.548 3.364l-1.902-1.903h3.183a.75.75 0 0 0 0-1.5H2.984a.75.75 0 0 0-.75.75v4.992a.75.75 0 0 0 1.5 0v-3.18l1.9 1.9a9 9 0 0 0 15.059-4.035.75.75 0 0 0-.53-.918Z',
+  'briefcase': 'M7.5 5.25a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v.205c.933.085 1.857.197 2.774.334 1.454.218 2.476 1.483 2.476 2.917v3.033c0 1.211-.734 2.352-1.936 2.752A24.726 24.726 0 0 1 12 15.75c-2.73 0-5.357-.442-7.814-1.259-1.202-.4-1.936-1.541-1.936-2.752V8.706c0-1.434 1.022-2.7 2.476-2.917A48.814 48.814 0 0 1 7.5 5.455V5.25Zm7.5 0v.09a49.488 49.488 0 0 0-6 0v-.09a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5Zm-3 8.25a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Z M3 18.4v-2.796a4.3 4.3 0 0 0 .713.31A26.226 26.226 0 0 0 12 17.25c2.892 0 5.68-.468 8.287-1.335.252-.084.49-.189.713-.311V18.4c0 1.452-1.047 2.728-2.523 2.923-2.12.282-4.282.427-6.477.427a49.19 49.19 0 0 1-6.477-.427C4.047 21.128 3 19.852 3 18.4Z',
+  'wrench-screwdriver': 'M12 6.75a5.25 5.25 0 0 1 6.775-5.025.75.75 0 0 1 .313 1.248l-3.32 3.319c.063.475.276.934.641 1.299.365.365.824.578 1.3.64l3.318-3.319a.75.75 0 0 1 1.248.313 5.25 5.25 0 0 1-5.472 6.756c-1.018-.086-1.87.1-2.309.634L7.344 21.3A3.298 3.298 0 1 1 2.7 16.657l8.684-7.151c.533-.44.72-1.291.634-2.309A5.342 5.342 0 0 1 12 6.75ZM4.117 19.125a.75.75 0 0 1 .75-.75h.008a.75.75 0 0 1 .75.75v.008a.75.75 0 0 1-.75.75h-.008a.75.75 0 0 1-.75-.75v-.008Z m10.076 8.64-2.201-2.2V4.874a.75.75 0 0 0-.364-.643l-3.75-2.25a.75.75 0 0 0-.916.113l-.75.75a.75.75 0 0 0-.113.916l2.25 3.75a.75.75 0 0 0 .643.364h1.564l2.062 2.062 1.575-1.297Z m12.556 17.329 4.183 4.182a3.375 3.375 0 0 0 4.773-4.773l-3.306-3.305a6.803 6.803 0 0 1-1.53.043c-.394-.034-.682-.006-.867.042a.589.589 0 0 0-.167.063l-3.086 3.748Zm3.414-1.36a.75.75 0 0 1 1.06 0l1.875 1.876a.75.75 0 1 1-1.06 1.06L15.97 17.03a.75.75 0 0 1 0-1.06Z',
+  'globe-alt': 'M21.721 12.752a9.711 9.711 0 0 0-.945-5.003 12.754 12.754 0 0 1-4.339 2.708 18.991 18.991 0 0 1-.214 4.772 17.165 17.165 0 0 0 5.498-2.477ZM14.634 15.55a17.324 17.324 0 0 0 .332-4.647c-.952.227-1.945.347-2.966.347-1.021 0-2.014-.12-2.966-.347a17.515 17.515 0 0 0 .332 4.647 17.385 17.385 0 0 0 5.268 0ZM9.772 17.119a18.963 18.963 0 0 0 4.456 0A17.182 17.182 0 0 1 12 21.724a17.18 17.18 0 0 1-2.228-4.605ZM7.777 15.23a18.87 18.87 0 0 1-.214-4.774 12.753 12.753 0 0 1-4.34-2.708 9.711 9.711 0 0 0-.944 5.004 17.165 17.165 0 0 0 5.498 2.477ZM21.356 14.752a9.765 9.765 0 0 1-7.478 6.817 18.64 18.64 0 0 0 1.988-4.718 18.627 18.627 0 0 0 5.49-2.098ZM2.644 14.752c1.682.971 3.53 1.688 5.49 2.099a18.64 18.64 0 0 0 1.988 4.718 9.765 9.765 0 0 1-7.478-6.816ZM13.878 2.43a9.755 9.755 0 0 1 6.116 3.986 11.267 11.267 0 0 1-3.746 2.504 18.63 18.63 0 0 0-2.37-6.49ZM12 2.276a17.152 17.152 0 0 1 2.805 7.121c-.897.23-1.837.353-2.805.353-.968 0-1.908-.122-2.805-.353A17.151 17.151 0 0 1 12 2.276ZM10.122 2.43a18.629 18.629 0 0 0-2.37 6.49 11.266 11.266 0 0 1-3.746-2.504 9.754 9.754 0 0 1 6.116-3.985Z',
+  'film': 'M1.5 5.625c0-1.036.84-1.875 1.875-1.875h17.25c1.035 0 1.875.84 1.875 1.875v12.75c0 1.035-.84 1.875-1.875 1.875H3.375A1.875 1.875 0 0 1 1.5 18.375V5.625Zm1.5 0v1.5c0 .207.168.375.375.375h1.5a.375.375 0 0 0 .375-.375v-1.5a.375.375 0 0 0-.375-.375h-1.5A.375.375 0 0 0 3 5.625Zm16.125-.375a.375.375 0 0 0-.375.375v1.5c0 .207.168.375.375.375h1.5A.375.375 0 0 0 21 7.125v-1.5a.375.375 0 0 0-.375-.375h-1.5ZM21 9.375A.375.375 0 0 0 20.625 9h-1.5a.375.375 0 0 0-.375.375v1.5c0 .207.168.375.375.375h1.5a.375.375 0 0 0 .375-.375v-1.5Zm0 3.75a.375.375 0 0 0-.375-.375h-1.5a.375.375 0 0 0-.375.375v1.5c0 .207.168.375.375.375h1.5a.375.375 0 0 0 .375-.375v-1.5Zm0 3.75a.375.375 0 0 0-.375-.375h-1.5a.375.375 0 0 0-.375.375v1.5c0 .207.168.375.375.375h1.5a.375.375 0 0 0 .375-.375v-1.5ZM4.875 18.75a.375.375 0 0 0 .375-.375v-1.5a.375.375 0 0 0-.375-.375h-1.5a.375.375 0 0 0-.375.375v1.5c0 .207.168.375.375.375h1.5ZM3.375 15h1.5a.375.375 0 0 0 .375-.375v-1.5a.375.375 0 0 0-.375-.375h-1.5a.375.375 0 0 0-.375.375v1.5c0 .207.168.375.375.375Zm0-3.75h1.5a.375.375 0 0 0 .375-.375v-1.5A.375.375 0 0 0 4.875 9h-1.5A.375.375 0 0 0 3 9.375v1.5c0 .207.168.375.375.375Zm4.125 0a.75.75 0 0 0 0 1.5h9a.75.75 0 0 0 0-1.5h-9Z',
+  'document-text': 'M5.625 1.5c-1.036 0-1.875.84-1.875 1.875v17.25c0 1.035.84 1.875 1.875 1.875h12.75c1.035 0 1.875-.84 1.875-1.875V12.75A3.75 3.75 0 0 0 16.5 9h-1.875a1.875 1.875 0 0 1-1.875-1.875V5.25A3.75 3.75 0 0 0 9 1.5H5.625ZM7.5 15a.75.75 0 0 1 .75-.75h7.5a.75.75 0 0 1 0 1.5h-7.5A.75.75 0 0 1 7.5 15Zm.75 2.25a.75.75 0 0 0 0 1.5H12a.75.75 0 0 0 0-1.5H8.25Z M12.971 1.816A5.23 5.23 0 0 1 14.25 5.25v1.875c0 .207.168.375.375.375H16.5a5.23 5.23 0 0 1 3.434 1.279 9.768 9.768 0 0 0-6.963-6.963Z',
+  'paint-brush': 'M20.599 1.5c-.376 0-.743.111-1.055.32l-5.08 3.385a18.747 18.747 0 0 0-3.471 2.987 10.04 10.04 0 0 1 4.815 4.815 18.748 18.748 0 0 0 2.987-3.472l3.386-5.079A1.902 1.902 0 0 0 20.599 1.5Zm-8.3 14.025a18.76 18.76 0 0 0 1.896-1.207 8.026 8.026 0 0 0-4.513-4.513A18.75 18.75 0 0 0 8.475 11.7l-.278.5a5.26 5.26 0 0 1 3.601 3.602l.502-.278ZM6.75 13.5A3.75 3.75 0 0 0 3 17.25a1.5 1.5 0 0 1-1.601 1.497.75.75 0 0 0-.7 1.123 5.25 5.25 0 0 0 9.8-2.62 3.75 3.75 0 0 0-3.75-3.75Z',
+  'code-bracket': 'M14.447 3.026a.75.75 0 0 1 .527.921l-4.5 16.5a.75.75 0 0 1-1.448-.394l4.5-16.5a.75.75 0 0 1 .921-.527ZM16.72 6.22a.75.75 0 0 1 1.06 0l5.25 5.25a.75.75 0 0 1 0 1.06l-5.25 5.25a.75.75 0 1 1-1.06-1.06L21.44 12l-4.72-4.72a.75.75 0 0 1 0-1.06Zm-9.44 0a.75.75 0 0 1 0 1.06L2.56 12l4.72 4.72a.75.75 0 0 1-1.06 1.06L.97 12.53a.75.75 0 0 1 0-1.06l5.25-5.25a.75.75 0 0 1 1.06 0Z',
+  'academic-cap': 'M11.7 2.805a.75.75 0 0 1 .6 0A60.65 60.65 0 0 1 22.83 8.72a.75.75 0 0 1-.231 1.337 49.948 49.948 0 0 0-9.902 3.912l-.003.002c-.114.06-.227.119-.34.18a.75.75 0 0 1-.707 0A50.88 50.88 0 0 0 7.5 12.173v-.224c0-.131.067-.248.172-.311a54.615 54.615 0 0 1 4.653-2.52.75.75 0 0 0-.65-1.352 56.123 56.123 0 0 0-4.78 2.589 1.858 1.858 0 0 0-.859 1.228 49.803 49.803 0 0 0-4.634-1.527.75.75 0 0 1-.231-1.337A60.653 60.653 0 0 1 11.7 2.805Z M13.06 15.473a48.45 48.45 0 0 1 7.666-3.282c.134 1.414.22 2.843.255 4.284a.75.75 0 0 1-.46.711 47.87 47.87 0 0 0-8.105 4.342.75.75 0 0 1-.832 0 47.87 47.87 0 0 0-8.104-4.342.75.75 0 0 1-.461-.71c.035-1.442.121-2.87.255-4.286.921.304 1.83.634 2.726.99v1.27a1.5 1.5 0 0 0-.14 2.508c-.09.38-.222.753-.397 1.11.452.213.901.434 1.346.66a6.727 6.727 0 0 0 .551-1.607 1.5 1.5 0 0 0 .14-2.67v-.645a48.549 48.549 0 0 1 3.44 1.667 2.25 2.25 0 0 0 2.12 0Z M4.462 19.462c.42-.419.753-.89 1-1.395.453.214.902.435 1.347.662a6.742 6.742 0 0 1-1.286 1.794.75.75 0 0 1-1.06-1.06Z',
+  'puzzle-piece': 'M11.25 5.337c0-.355-.186-.676-.401-.959a1.647 1.647 0 0 1-.349-1.003c0-1.036 1.007-1.875 2.25-1.875S15 2.34 15 3.375c0 .369-.128.713-.349 1.003-.215.283-.401.604-.401.959 0 .332.278.598.61.578 1.91-.114 3.79-.342 5.632-.676a.75.75 0 0 1 .878.645 49.17 49.17 0 0 1 .376 5.452.657.657 0 0 1-.66.664c-.354 0-.675-.186-.958-.401a1.647 1.647 0 0 0-1.003-.349c-1.035 0-1.875 1.007-1.875 2.25s.84 2.25 1.875 2.25c.369 0 .713-.128 1.003-.349.283-.215.604-.401.959-.401.31 0 .557.262.534.571a48.774 48.774 0 0 1-.595 4.845.75.75 0 0 1-.61.61c-1.82.317-3.673.533-5.555.642a.58.58 0 0 1-.611-.581c0-.355.186-.676.401-.959.221-.29.349-.634.349-1.003 0-1.035-1.007-1.875-2.25-1.875s-2.25.84-2.25 1.875c0 .369.128.713.349 1.003.215.283.401.604.401.959a.641.641 0 0 1-.658.643 49.118 49.118 0 0 1-4.708-.36.75.75 0 0 1-.645-.878c.293-1.614.504-3.257.629-4.924A.53.53 0 0 0 5.337 15c-.355 0-.676.186-.959.401-.29.221-.634.349-1.003.349-1.036 0-1.875-1.007-1.875-2.25s.84-2.25 1.875-2.25c.369 0 .713.128 1.003.349.283.215.604.401.959.401a.656.656 0 0 0 .659-.663 47.703 47.703 0 0 0-.31-4.82.75.75 0 0 1 .83-.832c1.343.155 2.703.254 4.077.294a.64.64 0 0 0 .657-.642Z',
+  'beaker': 'M10.5 3.798v5.02a3 3 0 0 1-.879 2.121l-2.377 2.377a9.845 9.845 0 0 1 5.091 1.013 8.315 8.315 0 0 0 5.713.636l.285-.071-3.954-3.955a3 3 0 0 1-.879-2.121v-5.02a23.614 23.614 0 0 0-3 0Zm4.5.138a.75.75 0 0 0 .093-1.495A24.837 24.837 0 0 0 12 2.25a25.048 25.048 0 0 0-3.093.191A.75.75 0 0 0 9 3.936v4.882a1.5 1.5 0 0 1-.44 1.06l-6.293 6.294c-1.62 1.621-.903 4.475 1.471 4.88 2.686.46 5.447.698 8.262.698 2.816 0 5.576-.239 8.262-.697 2.373-.406 3.092-3.26 1.47-4.881L15.44 9.879A1.5 1.5 0 0 1 15 8.818V3.936Z',
+  'computer-desktop': 'M2.25 5.25a3 3 0 0 1 3-3h13.5a3 3 0 0 1 3 3V15a3 3 0 0 1-3 3h-3v.257c0 .597.237 1.17.659 1.591l.621.622a.75.75 0 0 1-.53 1.28h-9a.75.75 0 0 1-.53-1.28l.621-.622a2.25 2.25 0 0 0 .659-1.59V18h-3a3 3 0 0 1-3-3V5.25Zm1.5 0v7.5a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5v-7.5a1.5 1.5 0 0 0-1.5-1.5H5.25a1.5 1.5 0 0 0-1.5 1.5Z',
 };
 const navIco = (name, color) =>
-  `<span class="nav-ico" style="background:var(--${color})"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="${RELLENOS[name]}"/></svg></span>`;
-// Las categorías llegan del catálogo, no hay lista cerrada: el color va por
-// posición, que es lo que garantiza que dos vecinas no compartan el mismo.
-const COLORES_CAT = ['purple', 'indigo', 'pink', 'yellow', 'red'];
+  `<span class="nav-ico" aria-hidden="true" style="background:var(--icono-${color})"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="${RELLENOS[name]}"/></svg></span>`;
+// La categoría del catálogo también identifica la ruta, incluso al cambiar de idioma.
+const CATEGORIAS = new Map([
+  ['Productividad', ['briefcase', 'purple']],
+  ['Utilidades', ['wrench-screwdriver', 'indigo']],
+  ['Internet', ['globe-alt', 'teal']],
+  ['Multimedia', ['film', 'pink']],
+  ['Oficina', ['document-text', 'indigo']],
+  ['Gráficos', ['paint-brush', 'purple']],
+  ['Desarrollo', ['code-bracket', 'teal']],
+  ['Educación', ['academic-cap', 'green']],
+  ['Juegos', ['puzzle-piece', 'orange']],
+  ['Ciencia', ['beaker', 'green']],
+  ['Sistema', ['computer-desktop', 'gray']],
+]);
+const nombreCategoria = c => lang() === 'en' && CATEGORIAS.has(c) ? i18n('category.' + c) : c;
+const iconoCategoria = c => navIco(...(CATEGORIAS.get(c) || ['grid', 'gray']));
 
 // ───── TEMA ─────
 async function applyTheme() {
@@ -131,6 +159,7 @@ async function applyTheme() {
   const root = document.documentElement;
   root.classList.toggle('dark-mode', sys === 'dark');
   root.classList.toggle('light-mode', sys === 'light');
+  resolverContraste();
 }
 
 // ───── TOAST ─────
@@ -211,10 +240,42 @@ function ir(nueva) {
   busqueda = '';
   $('#search').value = '';
   $('#search-x').classList.add('hidden');
+  abrirNavegacion(false);
   render(true);
+  enfocarCabecera();
+}
+
+function abrirNavegacion(abierta) {
+  $('#nav-toggle').setAttribute('aria-expanded', String(abierta));
+  $('#sb').classList.toggle('nav-abierta', abierta);
+}
+
+function enfocarCabecera() {
+  ($('#page h2') || $('#page')).focus({ preventScroll: true });
+}
+
+const CONTROLES_REPINTADOS = '#sb [data-ruta], #page [data-act], #page [data-abrir]';
+
+function recuperarFoco(origen) {
+  if (origen?.isConnected && !origen.disabled) {
+    origen.focus({ preventScroll: true });
+    return;
+  }
+  if (origen && Object.keys(origen.dataset).length) {
+    const candidatos = [...document.querySelectorAll(CONTROLES_REPINTADOS)].filter(el =>
+      !el.disabled && Object.entries(origen.dataset).every(([clave, valor]) => el.dataset[clave] === valor));
+    const reemplazo = candidatos.find(el => el.className === origen.className) || candidatos[0];
+    if (reemplazo) {
+      reemplazo.focus({ preventScroll: true });
+      return;
+    }
+  }
+  enfocarCabecera();
 }
 
 function render(entrada=false) {
+  const foco = document.activeElement;
+  const conservarFoco = foco.matches(CONTROLES_REPINTADOS + ', #page h2');
   renderSidebar();
   const page = $('#page');
   page.innerHTML = paginaHtml();
@@ -226,16 +287,17 @@ function render(entrada=false) {
     page.parentElement.scrollTop = 0;
   }
   paintProgress();
+  if (!entrada && conservarFoco) recuperarFoco(foco);
 }
 
 function renderSidebar() {
   const cats = [...new Set(allApps.map(a => a.category))];
   const nUpd = allApps.filter(a => a.has_update).length;
   const item = (r, icono, texto, extra='') =>
-    `<button class="item${!busqueda && ruta === r ? ' on' : ''}" data-ruta="${escapeHtml(r)}">${icono}<span class="item-text">${escapeHtml(texto)}</span>${extra}</button>`;
+    `<button class="item" data-ruta="${escapeHtml(r)}"${!busqueda && ruta === r ? ' aria-current="page"' : ''}>${icono}<span class="item-text">${escapeHtml(texto)}</span>${extra}</button>`;
   $('#sb').innerHTML = `
     <div class="card">${item('discover', navIco('star', 'orange'), i18n('nav.discover'))}</div>
-    ${cats.length ? `<div class="card">${cats.map((c, i) => item('cat:' + c, navIco('grid', COLORES_CAT[i % COLORES_CAT.length]), c)).join('')}</div>` : ''}
+    ${cats.length ? `<div class="card">${cats.map(c => item('cat:' + c, iconoCategoria(c), nombreCategoria(c))).join('')}</div>` : ''}
     <div class="card">
       ${item('installed', navIco('down', 'green'), i18n('nav.installed'))}
       ${item('updates', navIco('refresh', 'teal'), i18n('nav.updates'), nUpd ? `<span class="badge">${nUpd}</span>` : '')}
@@ -245,7 +307,7 @@ function renderSidebar() {
 
 const cabecera = (titulo, acciones='') => `
   <div class="page-header">
-    <h2 class="page-title">${escapeHtml(titulo)}</h2>
+    <h2 class="page-title" tabindex="-1">${escapeHtml(titulo)}</h2>
     <div class="header-actions">${acciones}<button class="icon-btn${refrescando ? ' girando' : ''}" data-act="refresh" title="${escapeHtml(i18n('refresh'))}" aria-label="${escapeHtml(i18n('refresh'))}">${ico('refresh', 18)}</button></div>
   </div>`;
 
@@ -275,7 +337,7 @@ function paginaHtml() {
   if (ruta === 'updates') return paginaActualizaciones();
   if (ruta.startsWith('cat:')) {
     const cat = ruta.slice(4);
-    return cabecera(cat) + listaHtml(allApps.filter(a => a.category === cat));
+    return cabecera(nombreCategoria(cat)) + listaHtml(allApps.filter(a => a.category === cat));
   }
   return paginaDescubrir();
 }
@@ -292,18 +354,23 @@ function accionDe(a) {
 
 function botonAccion(a, extra='') {
   const acc = accionDe(a);
-  if (acc) return `<button class="btn ${acc.cls} ${extra} op-lock" data-act="${acc.act}" data-pkg="${escapeHtml(a.pkg)}">${acc.label}</button>`;
+  if (acc) return `<button class="btn ${acc.cls} ${extra} op-lock" data-act="${acc.act}" data-pkg="${escapeHtml(a.pkg)}" aria-label="${escapeHtml(acc.label + ' ' + getLabel(a))}">${acc.label}</button>`;
   if (a.installed) return `<span class="row-state ok">${ico('check', 14, 2.5)}${i18n('detail.upToDate')}</span>`;
   return `<span class="row-state" title="${escapeHtml(i18n('detail.noCompat', { pm: pmInfo.pm }))}">—</span>`;
 }
 
+const abrirFicha = (app, clase) =>
+  `class="${clase}" data-abrir="${escapeHtml(app.pkg)}" aria-label="${escapeHtml(i18n('detail.view', { app: getLabel(app) }))}"`;
+
 const filaHtml = (a, sub) => `
-  <div class="row nav" role="button" tabindex="0" data-abrir="${escapeHtml(a.pkg)}">
-    ${iconHtml(a)}
-    <div class="row-text">
-      <div class="row-title">${escapeHtml(getLabel(a))}${isCommunity(a) ? ` <span class="trust-chip community">${escapeHtml(i18n('trust.community'))}</span>` : ''}${esPrevia(a) ? ' ' + canalChip(a.channel) : ''}</div>
-      <div class="row-sub">${escapeHtml(sub ?? getDesc(a))}</div>
-    </div>
+  <div class="row nav">
+    <button ${abrirFicha(a, 'row-open')} aria-describedby="estado-${escapeHtml(a.pkg)} fila-${escapeHtml(a.pkg)}">
+      ${iconHtml(a)}
+      <span class="row-text">
+        <span class="row-title">${escapeHtml(getLabel(a))}<span id="estado-${escapeHtml(a.pkg)}">${isCommunity(a) ? ` <span class="trust-chip community">${escapeHtml(i18n('trust.community'))}</span>` : ''}${esPrevia(a) ? ' ' + canalChip(a.channel) : ''}</span></span>
+        <span class="row-sub" id="fila-${escapeHtml(a.pkg)}">${escapeHtml(sub ?? getDesc(a))}</span>
+      </span>
+    </button>
     ${botonAccion(a, 'small')}
   </div>`;
 
@@ -318,26 +385,26 @@ function paginaDescubrir() {
   const shot = (d.screenshots || []).map(trustedAssetUrl).find(Boolean);
   const cats = [...new Set(allApps.map(a => a.category))];
   return cabecera(i18n('nav.discover')) + `
-    <div class="hero" role="button" tabindex="0" data-abrir="${escapeHtml(d.pkg)}">
+    <div class="hero">
       <div class="hero-text">
         <div class="eyebrow">${i18n(d.has_update ? 'hero.update' : 'hero.latest')}${d.available ? ' · ' + escapeHtml(d.available) : ''}${esPrevia(d) ? ' · ' + escapeHtml(i18n('channel.' + d.channel)) : ''}</div>
-        <div class="hero-title">${escapeHtml(getLabel(d))}</div>
-        <div class="hero-desc">${escapeHtml(getDesc(d))}</div>
+        <button ${abrirFicha(d, 'hero-title')} aria-describedby="destacado-resumen">${escapeHtml(getLabel(d))}</button>
+        <div class="hero-desc" id="destacado-resumen">${escapeHtml(getDesc(d))}</div>
         ${accionDe(d) ? botonAccion(d) : ''}
       </div>
-      <div class="hero-art">${shot ? `<img src="${escapeHtml(shot)}" alt="" draggable="false">` : iconHtml(d, 'xl')}</div>
+      <div class="hero-art${shot ? ' con-captura' : ''}">${shot ? `<img src="${escapeHtml(shot)}" alt="" draggable="false">` : iconHtml(d, 'xl')}</div>
     </div>
     <div class="features">${resto.slice(0, 2).map(a => `
-      <div class="feature" role="button" tabindex="0" data-abrir="${escapeHtml(a.pkg)}">
-        <div class="feature-text">
-          <div class="eyebrow">${escapeHtml(a.category)}</div>
-          <div class="feature-title">${escapeHtml(getLabel(a))}</div>
-          <div class="feature-desc">${escapeHtml(getDesc(a))}</div>
-        </div>
+      <button ${abrirFicha(a, 'feature')} aria-describedby="novedad-${escapeHtml(a.pkg)}">
+        <span class="feature-text">
+          <span class="eyebrow">${escapeHtml(nombreCategoria(a.category))}</span>
+          <span class="feature-title">${escapeHtml(getLabel(a))}</span>
+          <span class="feature-desc" id="novedad-${escapeHtml(a.pkg)}">${escapeHtml(getDesc(a))}</span>
+        </span>
         ${iconHtml(a, 'l')}
-      </div>`).join('')}
+      </button>`).join('')}
     </div>
-    ${cats.map(c => `<div class="section-header">${escapeHtml(c)}</div>` + listaHtml(allApps.filter(a => a.category === c))).join('')}`;
+    ${cats.map(c => `<div class="section-header">${escapeHtml(nombreCategoria(c))}</div>` + listaHtml(allApps.filter(a => a.category === c))).join('')}`;
 }
 
 function paginaBusqueda() {
@@ -345,7 +412,8 @@ function paginaBusqueda() {
   const list = allApps.filter(a =>
     getLabel(a).toLowerCase().includes(q) ||
     a.pkg.toLowerCase().includes(q) ||
-    getDesc(a).toLowerCase().includes(q));
+    getDesc(a).toLowerCase().includes(q) ||
+    nombreCategoria(a.category || '').toLowerCase().includes(q));
   return cabecera(i18n('search.title', { q: busqueda })) + (list.length
     ? listaHtml(list)
     : estado('search', i18n('empty'), i18n('empty.searchMsg', { q: busqueda })));
@@ -369,7 +437,7 @@ function paginaActualizaciones() {
 // Aquí solo vive lo que es de la tienda. Idioma y tema son de todo el
 // sistema: su único dueño es Ajustes de BookOS, y esta página lleva hasta allí.
 const paginaAjustes = () => `
-  <div class="page-header"><h2 class="page-title">${i18n('nav.settings')}</h2></div>
+  <div class="page-header"><h2 class="page-title" tabindex="-1">${i18n('nav.settings')}</h2></div>
   <div class="detail-card">
     <div class="row">
       <div class="row-text">
@@ -411,11 +479,15 @@ const paginaAjustes = () => `
   </div>`;
 
 // ───── FICHA ─────
-async function openDetail(app) {
-  if (!currentApp) scrollLista = $('#page').parentElement.scrollTop;
+async function openDetail(app, origen) {
+  if (!currentApp) {
+    scrollLista = $('.detail-view').scrollTop;
+    origenFicha = origen;
+  }
   currentApp = app;
   fallo = null;
   render(true);
+  enfocarCabecera();
 
   // Fetch full per-app detail (with releases history) from catalog endpoint.
   // Tauri client already cached catalog; here we hit the per-app endpoint
@@ -434,7 +506,8 @@ function closeDetail() {
   fallo = null;
   closeLightbox();
   render(true);
-  $('#page').parentElement.scrollTop = scrollLista;
+  $('.detail-view').scrollTop = scrollLista;
+  recuperarFoco(origenFicha);
 }
 
 const datoHtml = (titulo, valor) => valor ? `<div class="row"><div class="row-text"><div class="row-title">${titulo}</div></div><div class="row-val">${valor}</div></div>` : '';
@@ -475,8 +548,8 @@ function fichaHtml(a) {
     <div class="app-head">
       ${iconHtml(a, 'xl')}
       <div class="app-head-text">
-        <h2 class="app-name">${escapeHtml(getLabel(a))}</h2>
-        <div class="app-line">${trustBadge(a)}${esPrevia(a) ? canalChip(a.channel) : ''}${[a.category, a.author].filter(Boolean).map(escapeHtml).join(' · ')}</div>
+        <h2 class="app-name" tabindex="-1">${escapeHtml(getLabel(a))}</h2>
+        <div class="app-line">${trustBadge(a)}${esPrevia(a) ? canalChip(a.channel) : ''}${[nombreCategoria(a.category), a.author].filter(Boolean).map(escapeHtml).join(' · ')}</div>
         <div class="app-actions">${acciones}</div>
       </div>
     </div>
@@ -498,7 +571,7 @@ function fichaHtml(a) {
       <pre class="fallo-log">${escapeHtml(fallo.msg)}</pre>
     </div>` : ''}
     ${shots.length ? `<div class="shots">${shots.map((s, i) => `
-      <button class="shot" data-act="shot" data-i="${i}"><img src="${escapeHtml(s)}" alt="" loading="lazy" draggable="false"></button>`).join('')}</div>` : ''}
+      <button class="shot" data-act="shot" data-i="${i}" aria-label="${escapeHtml(i18n('detail.screenshot', { n: i + 1 }))}"><img src="${escapeHtml(s)}" alt="" loading="lazy" draggable="false"></button>`).join('')}</div>` : ''}
     <div class="section-header">${i18n('detail.about')}</div>
     <div class="detail-card prose">${formatMd(desc)}</div>
     ${notas ? `
@@ -573,41 +646,53 @@ function formatMd(s) {
 // ───── LIGHTBOX ─────
 function openLightbox(idx) {
   lightboxIdx = idx;
+  origenCaptura = document.activeElement;
   let lb = $('#lightbox');
   if (!lb) {
-    lb = document.createElement('div');
+    lb = document.createElement('dialog');
     lb.id = 'lightbox';
     lb.className = 'lightbox';
     lb.innerHTML = `
-      <button class="lb-btn" id="lb-close" aria-label="${escapeHtml(i18n('close'))}">${ico('close', 20)}</button>
-      <button class="lb-btn" id="lb-prev" aria-label="${escapeHtml(i18n('lb.prev'))}">${ico('left', 20)}</button>
+      <button class="lb-btn" id="lb-close" autofocus data-i18n-title="close">${ico('close', 20)}</button>
+      <button class="lb-btn" id="lb-prev" data-i18n-title="lb.prev">${ico('left', 20)}</button>
       <img id="lb-img" alt="">
-      <button class="lb-btn" id="lb-next" aria-label="${escapeHtml(i18n('lb.next'))}">${ico('right', 20)}</button>
-      <div class="lb-counter" id="lb-counter"></div>
+      <button class="lb-btn" id="lb-next" data-i18n-title="lb.next">${ico('right', 20)}</button>
+      <div class="lb-counter" id="lb-counter" role="status"></div>
     `;
     document.body.appendChild(lb);
+    BookosI18n.apply();
     lb.querySelector('#lb-close').addEventListener('click', closeLightbox);
     lb.querySelector('#lb-prev').addEventListener('click', () => stepLightbox(-1));
     lb.querySelector('#lb-next').addEventListener('click', () => stepLightbox(+1));
     lb.addEventListener('click', e => { if (e.target === lb) closeLightbox(); });
+    lb.addEventListener('cancel', e => { e.preventDefault(); closeLightbox(); });
   }
+  lb.setAttribute('aria-label', i18n('detail.screenshots'));
   updateLightbox();
-  lb.classList.remove('hidden');
+  lb.showModal();
 }
 function updateLightbox() {
   const lb = $('#lightbox');
   const shots = (currentApp.screenshots || []).map(trustedAssetUrl).filter(Boolean);
   lb.querySelector('#lb-img').src = shots[lightboxIdx] || '';
   lb.querySelector('#lb-counter').textContent = `${lightboxIdx+1} / ${shots.length}`;
-  lb.querySelector('#lb-prev').style.visibility = lightboxIdx > 0 ? 'visible' : 'hidden';
-  lb.querySelector('#lb-next').style.visibility = lightboxIdx < shots.length-1 ? 'visible' : 'hidden';
+  const prev = $('#lb-prev', lb), next = $('#lb-next', lb);
+  prev.hidden = lightboxIdx === 0;
+  next.hidden = lightboxIdx === shots.length - 1;
+  if (document.activeElement === prev && prev.hidden) (next.hidden ? $('#lb-close', lb) : next).focus();
+  if (document.activeElement === next && next.hidden) (prev.hidden ? $('#lb-close', lb) : prev).focus();
 }
 function stepLightbox(d) {
   const shots = (currentApp.screenshots || []).map(trustedAssetUrl).filter(Boolean);
   lightboxIdx = Math.max(0, Math.min(shots.length-1, lightboxIdx + d));
   updateLightbox();
 }
-function closeLightbox() { lightboxIdx = -1; $('#lightbox')?.classList.add('hidden'); }
+function closeLightbox() {
+  if (lightboxIdx < 0) return;
+  lightboxIdx = -1;
+  $('#lightbox').close();
+  recuperarFoco(origenCaptura);
+}
 
 // ───── ACTIONS ─────
 async function doLaunch(app) {
@@ -765,30 +850,40 @@ function promptAuth(title, desc, { ok = i18n('auth.ok'), danger = false } = {}) 
     okBtn.textContent = ok;
     okBtn.className = 'bk-btn ' + (danger ? 'danger' : 'primary');
     input.value = ''; input.type = 'password';
-    err.classList.add('hidden');
-    ov.classList.remove('hidden');
-    setTimeout(() => input.focus(), 60);
+    err.textContent = '';
+    const origen = document.activeElement;
+    ov.showModal();
+    let vigente = true;
 
     const cleanup = (val) => {
-      ov.classList.add('hidden');
+      vigente = false;
+      okBtn.disabled = false;
+      ov.close();
+      recuperarFoco(origen);
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
       input.removeEventListener('keydown', onKey);
       eyeBtn.removeEventListener('click', onEye);
       ov.removeEventListener('click', onBg);
+      ov.removeEventListener('cancel', onEsc);
       resolve(val);
     };
     const onOk = async () => {
       const p = input.value;
-      if (!p) { err.textContent = i18n('auth.emptyPass'); err.classList.remove('hidden'); return; }
+      if (okBtn.disabled) return;
+      if (!p) { err.textContent = i18n('auth.emptyPass'); input.focus(); return; }
       okBtn.disabled = true;
-      const valida = await invoke('verify_password', { password: p });
+      const valida = await invoke('verify_password', { password: p })
+        .catch(e => ({ error: errMsg(e) }));
+      if (!vigente) return;
       okBtn.disabled = false;
-      if (!valida) { err.textContent = i18n('auth.err'); err.classList.remove('hidden'); input.select(); return; }
+      if (valida?.error) { err.textContent = i18n('err', { m: valida.error }); input.focus(); return; }
+      if (!valida) { err.textContent = i18n('auth.err'); input.focus(); input.select(); return; }
       cleanup(p);
     };
     const onCancel = () => cleanup(null);
-    const onKey = (e) => { if (e.key==='Enter') onOk(); else if (e.key==='Escape') { e.stopPropagation(); onCancel(); } };
+    const onKey = (e) => { if (e.key === 'Enter') onOk(); };
+    const onEsc = (e) => { e.preventDefault(); onCancel(); };
     const onEye = () => { input.type = input.type==='password'?'text':'password'; };
     const onBg = (e) => { if (e.target.id==='auth-overlay') onCancel(); };
     okBtn.addEventListener('click', onOk);
@@ -796,6 +891,7 @@ function promptAuth(title, desc, { ok = i18n('auth.ok'), danger = false } = {}) 
     input.addEventListener('keydown', onKey);
     eyeBtn.addEventListener('click', onEye);
     ov.addEventListener('click', onBg);
+    ov.addEventListener('cancel', onEsc);
   });
 }
 
@@ -854,7 +950,7 @@ function accion(act, el) {
     // La barra de progreso vive en la ficha: instalar desde una fila la abre.
     case 'install':
     case 'update':
-      if (currentApp?.pkg !== app.pkg) openDetail(app);
+      if (currentApp?.pkg !== app.pkg) openDetail(app, el);
       doInstall(app, act === 'update');
       break;
   }
@@ -865,6 +961,11 @@ function wire() {
   $('#maximize').addEventListener('click', () => tauriWin().toggleMaximize());
   $('#close').addEventListener('click', () => tauriWin().close());
 
+  const nav = $('#nav-toggle');
+  nav.addEventListener('click', () => abrirNavegacion(nav.getAttribute('aria-expanded') === 'false'));
+  matchMedia('(max-width:42rem)').addEventListener('change', e => {
+    if (e.matches && $('#sb').contains(document.activeElement)) abrirNavegacion(true);
+  });
   $('#sb').addEventListener('click', e => {
     const it = e.target.closest('[data-ruta]');
     if (it) ir(it.dataset.ruta);
@@ -874,12 +975,15 @@ function wire() {
     const b = e.target.closest('[data-act]');
     if (b) { if (!b.disabled) accion(b.dataset.act, b); return; }
     const fila = e.target.closest('[data-abrir]');
-    if (fila) openDetail(allApps.find(a => a.pkg === fila.dataset.abrir));
+    if (fila) openDetail(allApps.find(a => a.pkg === fila.dataset.abrir), fila);
   };
   $('#page').addEventListener('click', pulsar);
-  // Las filas son <div role="button"> (llevan un <button> dentro): Enter a mano.
+  // Los controles restantes con rol de botón necesitan la activación del teclado.
   $('#page').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && e.target.matches('[role="button"]')) pulsar(e);
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role="button"]')) {
+      e.preventDefault();
+      if (!e.repeat) pulsar(e);
+    }
   });
 
   const search = $('#search');
@@ -897,7 +1001,7 @@ function wire() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (lightboxIdx >= 0) { closeLightbox(); return; }
+      if (lightboxIdx >= 0 || $('#auth-overlay').open) return;
       if (currentApp) closeDetail();
     }
     if ((e.ctrlKey||e.metaKey) && e.key === 'f') { e.preventDefault(); search.focus(); }
@@ -916,6 +1020,7 @@ function wire() {
 }
 
 (async function init(){
+  window.addEventListener('bookos-palette-changed', resolverContraste);
   BookosI18n.setLang(await invoke('bookos_language').catch(() => 'es'));
   canal = await invoke('get_channel').catch(() => 'stable');
   await applyTheme();
